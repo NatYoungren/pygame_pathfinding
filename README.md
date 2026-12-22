@@ -1,6 +1,6 @@
 # pygame_pathfinding
-Implementation and visualization of A* pathfinding algorithm.
 
+Implementation and visualization of A* pathfinding algorithm.
 
 main.py drives a pygame window through which the pathfinding simulation may be controlled and reset.
 

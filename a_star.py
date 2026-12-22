@@ -380,13 +380,14 @@ class A_Star_Portals(A_Star):
     def sort_portal_heuristics(self, target_pos:(int, int)=None):
         """ Precalculate the heuristic distance from each portal to the target position.
         
-                By looking for shortcuts only through portals with exits closer to the target position than the current portal,
-                and updating the heuristic distance of each portal to reflect the new shortest path through other portals,
+                By repeatedly finalizing the portal with the lowest heuristic distance to the target position,
+                and updating the heuristic distance of each remaining portal to reflect any shorter path through it,
                 we significantly reduce the number of portal permutations to consider.
                 
-                 > For n portals, we begin with n heuristic calculations (from exit to target), and sort portals by this distance.
-                We then check each portal for shortcuts through portals that exit closer to the target position, updating its heuristic.
-                 > This process makes 0 + 1 + 2 + ... + n-1 = n(n-1)/2 portal heuristic calculations.
+                 > For n portals, we begin with n heuristic calculations (from exit to target).
+                The portal with the lowest distance can not be improved by shortcuts, so we finalize it.
+                We then check each remaining portal for a shortcut through it, updating their heuristics, and repeat.
+                 > This process makes (n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2 portal heuristic calculations.
                 The total number of portal heuristic calculations is therefore n + n(n-1)/2 = n(n+1)/2. (i.e. O(n^2))
 
         Args:
@@ -408,30 +409,29 @@ class A_Star_Portals(A_Star):
         for p_entry, p_exit in self.portals.items():
                 portal_target_heuristics[p_entry] = super().distance_heuristic(p_exit, target_pos)
         
-        # Sort portals by heuristic distance to the target position, lowest to highest
-        sorted_portals = list(sorted(portal_target_heuristics.items(), key=lambda x: x[1]))
+        # Portals whose heuristic distance to the target position may still be reduced
+        unfinalized_portals = set(portal_target_heuristics)
         
-        # For each portal, calculate whether a shortcut exists ONLY through any portals that are closer to the target position
-        for i, (p_entry, _) in enumerate(sorted_portals):
-            p_exit = self.portals[p_entry]
+        # Repeatedly finalize the portal with the lowest heuristic distance, then check the remaining portals for shortcuts through it
+        while unfinalized_portals:
             
-            # p_heuristic represents (p_exit -> target_pos)
-            p_heuristic = portal_target_heuristics[p_entry]
+            # The lowest heuristic distance can not be reduced, as any shortcut must end with a portal exit at least this far from the target
+            subp_entry = min(unfinalized_portals, key=portal_target_heuristics.get)
+            unfinalized_portals.remove(subp_entry)
             
-            # Iterate over all subportals that exit closer to the target position
-            for subp_entry, _ in sorted_portals[:i]:
-                
-                # subp_heuristic represents (subp_entry -> target_pos), and may include other shortcuts as we update portal_target_heuristics
-                subp_heuristic = portal_target_heuristics[subp_entry] 
+            # subp_heuristic represents (subp_entry -> target_pos), and may include other shortcuts as we update portal_target_heuristics
+            subp_heuristic = portal_target_heuristics[subp_entry]
+            
+            # For each remaining portal, calculate whether a shortcut exists through the finalized subportal
+            for p_entry in unfinalized_portals:
+                p_exit = self.portals[p_entry]
                 
                 # Distance from portal exit to subportal entrance
-                dist_to_subportal = super().distance_heuristic(p_exit, subp_entry) 
+                dist_to_subportal = super().distance_heuristic(p_exit, subp_entry)
                 
-                # If (portal_exit -> subp_entry + subp_heuristic) is less than p_heuristic, a shortcut exists.
-                p_heuristic = min(p_heuristic, dist_to_subportal + subp_heuristic) # NOTE: Non-debug version
-            
-            # Update the portal_target_heuristics dict with the new heuristic distance, which may affect later calculations
-            portal_target_heuristics[p_entry] = p_heuristic
+                # If (portal_exit -> subp_entry + subp_heuristic) is less than the current heuristic, a shortcut exists.
+                #   Update the portal_target_heuristics dict, which may affect which portal is finalized next
+                portal_target_heuristics[p_entry] = min(portal_target_heuristics[p_entry], dist_to_subportal + subp_heuristic)
             
         return portal_target_heuristics
 
