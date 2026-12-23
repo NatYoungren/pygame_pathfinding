@@ -29,7 +29,7 @@ START_COLOR = (100, 180, 100) # Dark green
 END_COLOR = (180, 80, 180) # Dark purple
 
 # Text vars
-TEXT_FONT = 'freesansbold.ttf'
+TEXT_FONT = None # pygame's bundled default font (freesansbold), avoids a path into the pygame install dir
 TEXT_COLOR = (100, 100, 200) # Blue
 TEXT_ALPHA = 230
 TEXT_OFFSET = (40, -20)

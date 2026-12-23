@@ -10,6 +10,73 @@ Optimal pathing (presumably) through multiple portals is possible due to modific
 
 Numba implementation, further logical improvements, and reducing the need for duplicate heuristic calculations could further improve runtime.
 
-Dependencies:
--- numpy == '1.24.4'
--- pygame == '2.5.1'
+## Dependencies
+
+-- numpy
+-- pygame-ce (the web build uses pygame-ce; plain pygame 2.5.1 also works on desktop)
+-- pygbag (only to build the web version)
+
+Install into a virtual environment kept **outside** this folder (pygbag packs everything in the project folder into the web build):
+
+```
+python3 -m venv ~/.venvs/pygame_pathfinding
+~/.venvs/pygame_pathfinding/bin/pip install -r requirements.txt
+```
+
+## Run on desktop
+
+```
+python main.py
+```
+
+## Controls
+
+Left click sets the start, then the end, then paints cells. Right click resets cells. Keys 0-9 select the cell cost (0 = wall).
+
+| Key | Action |
+| --- | --- |
+| `p` | Place portal entrance, then exit (at the mouse) |
+| space | Start the search (steps once per press in manual mode) |
+| `m` | Toggle manual stepping |
+| `r` / `R` | Reset pathfinding / reset everything |
+| `d` | Toggle mouse text |
+| `y` | Cycle mouse text content (coords, cost/portal, heuristics) |
+| `f` / `g` | Toggle search / path display |
+| `t` | Toggle heuristic testing (cycles every heuristic mode) |
+| `h` | Switch heuristic mode manually |
+| esc | Quit (desktop only, close the tab in a browser) |
+
+## Run in the browser (pygbag)
+
+The same code runs on desktop and in the browser. `main.py` is an `async` entry point that awaits `asyncio.sleep(0)` once per frame. Browser-only behavior lives in `platform_web.py` and is selected with `sys.platform == "emscripten"`.
+
+Build and test locally:
+
+```
+python -m pygbag --build .     # writes build/web/ (index.html, *.apk)
+python -m pygbag .             # builds and serves http://localhost:8000
+```
+
+Differences in the browser:
+-- Messages that desktop prints to the terminal (results, hints) are also drawn at the top left for 10 seconds.
+-- Esc does nothing (a page can not close its own tab).
+-- Auto-stepping is time-based (200 steps per second, as on desktop) and slows down only if the browser drops below about 10 fps.
+-- Stats are also shown in the browser tab title.
+
+### Embed / publish
+
+`python -m pygbag --archive .` writes `build/web.zip`.
+
+-- **itch.io:** create a project of kind "HTML", upload `build/web.zip`, tick "This file will be played in the browser", and set the embed size to 800 x 600 (or larger, the canvas scales).
+-- **GitHub Pages / any static host:** upload the contents of `build/web/` (it must include `index.html` and the `.apk`), then embed it in another page with:
+
+```html
+<iframe src="https://YOUR_USER.github.io/pygame_pathfinding/"
+        width="800" height="600" allow="autoplay; fullscreen" style="border:0"></iframe>
+```
+
+Notes:
+-- Serve over `http(s)`, opening `index.html` from `file://` does not work.
+-- Browsers may require one click on the page before the game gets input/audio focus.
+-- Everything in the project folder is bundled and public in the web build. Do not put secrets in it.
+-- `build/` and `.venv/` are git-ignored.
