@@ -8,12 +8,14 @@
 # September 13, 2023
 
 import asyncio
+from time import perf_counter
 
 import numpy as np
 import pygame as pg
 from a_star import A_Star_Portals
 import display_vars as dv
-from platform_web import IS_WEB, log, draw_log
+from platform_web import IS_WEB
+from hud import log, fmt_pos, draw_log, draw_help
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                   # INSTRUCTIONS: #                     #
@@ -50,7 +52,10 @@ from platform_web import IS_WEB, log, draw_log
 
 # 'm' -> Toggle manual control
 # 't' -> Toggle heuristic testing
-# 'h' -> Toggle heuristic mode manually
+# 'c' -> Cycle heuristic mode manually
+
+# 'l' -> Toggle on-screen log (off by default)
+# 'h' -> Toggle help window
 
 # ' ' -> Start simulation, or step if manual control is enabled
 # 'r' -> Reset pathfinding
@@ -79,6 +84,7 @@ COST_DICT = {pg.K_0: -1,    # Dict mapping keypress to cell cost
 # STEP SPEED VARS
 STEPS_PER_SECOND = 200       # Number of steps per second (if manual control is disabled)
 STEPS_PER_FRAME = 0         # Maximum steps per frame update (if < 1, no limit)
+STEP_MS_PER_FRAME = 50      # Maximum time (ms) spent auto-stepping per frame, keeps slow heuristics from freezing the display
 FPS = 60                    # Frame rate cap
 MAX_FRAME_MS = 100          # Longest frame time counted toward auto-stepping (avoids a burst of steps after a stall)
 
@@ -96,9 +102,13 @@ STATE_DICT =   {'manual_control': False,    # If true, manual control is enabled
                 'show_search': True,        # If true, show searched/traversed cells
                 'show_path': True,          # If true, show path cells
                 
+                'show_log': False,          # If true, show the on-screen log
+                'show_help': False,         # If true, show the help window (otherwise, a one line hint)
+                
                 # Internal state vars
                 'running': True,            # Main loop control
                 'searching': False,         # Pathfinding loop control
+                'reported': False,          # True once a blocked or aborted search has been logged
                 'resetting': 2,             # Reset pathfinding flag (1 = pathfinding reset, 2 = full reset)
                 
                 'temp_portal': None,        # Temp var to store portal start position during portal creation
@@ -118,6 +128,11 @@ ORIGIN_X = (dv.SCREEN_W - CELL_W * GRID_W) / 2
 ORIGIN_Y = (dv.SCREEN_H - CELL_H * GRID_H) / 2
 
 PORTAL_COLORS = [] # Used to store randomly generated portal colors
+TEXT_CONTENT_NAMES = ['coords', 'cost/portal', 'heuristics'] # Names of STATE_DICT['text_content'] values
+
+def on_off(value):
+    return 'on' if value else 'off'
+
 def add_portal_color():
     PORTAL_COLORS.append(list(np.random.random(size=3) * 256)) # Randomly generate a color for the portal
 
@@ -133,6 +148,7 @@ async def main():
     # Initialize font
     pg.font.init()
     font = pg.font.Font(dv.TEXT_FONT, dv.TEXT_SIZE)
+    ui_font = pg.font.Font(dv.TEXT_FONT, dv.UI_TEXT_SIZE)
 
     # Frame clock, and accumulated time (ms) not yet converted into auto-steps
     clock = pg.time.Clock()
@@ -165,8 +181,10 @@ async def main():
         if STATE_DICT['show_text']:
             draw_mouse_text(screen, font, sim)
         
-        # Draw recent messages on screen (web only, the browser console is not visible to players)
-        draw_log(screen, font)
+        # Draw the on-screen log and help window
+        if STATE_DICT['show_log']:
+            draw_log(screen, ui_font)
+        draw_help(screen, ui_font, STATE_DICT['show_help'])
         
         # Update display
         pg.display.flip()
@@ -177,12 +195,14 @@ async def main():
         # If heuristic testing is enabled, cycle through heuristic modes when the simulation finishes
         if STATE_DICT['searching'] and \
             STATE_DICT['test_heuristics'] and \
-                (sim.finished or sim.blocked) and \
+                (sim.finished or sim.blocked or sim.aborted) and \
                     STATE_DICT['heuristic_test_index'] < len(HEURISTIC_MODE_TEST_ARGS)-1:
             
             # Initialize a new sim using the next heuristic mode
             STATE_DICT['heuristic_test_index'] += 1
+            STATE_DICT['reported'] = False
             sim = copy_sim(sim, search=True)
+            log('TEST', f'Heuristic mode: {sim.h_mode}')
     
     pg.quit()
     
@@ -210,9 +230,11 @@ def parse_events(sim: A_Star_Portals, steps_due=0):
             clicked_cell = get_cell(event.pos)
             if sim.start_pos is None:
                 sim.start_pos = clicked_cell
+                log('SETUP', f'Start: {fmt_pos(clicked_cell)}')
                 
             elif sim.end_pos is None:
                 sim.end_pos = clicked_cell
+                log('SETUP', f'End: {fmt_pos(clicked_cell)}')
                 
         # Handle keypresses
         elif event.type == pg.KEYDOWN:
@@ -233,84 +255,108 @@ def parse_events(sim: A_Star_Portals, steps_due=0):
             # M key toggles manual control
             elif event.key == pg.K_m:
                 STATE_DICT['manual_control'] = not STATE_DICT['manual_control']
-                print('Manual control:', STATE_DICT['manual_control'])
+                log('MODE', f'Manual stepping: {on_off(STATE_DICT["manual_control"])}')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
             # T key toggles heuristic testing
             elif event.key == pg.K_t:
                 STATE_DICT['test_heuristics'] = not STATE_DICT['test_heuristics']
                 STATE_DICT['heuristic_text_index'] = 0
-                print('Heuristic testing:', STATE_DICT['test_heuristics'])
+                log('MODE', f'Heuristic testing: {on_off(STATE_DICT["test_heuristics"])}')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
-            # H key toggles between heuristic modes manually
-            elif event.key == pg.K_h and not STATE_DICT['test_heuristics']:
-                STATE_DICT['heuristic_test_index'] = (STATE_DICT['heuristic_test_index'] + 1) % len(HEURISTIC_MODE_TEST_ARGS)
-                sim.h_mode = HEURISTIC_MODE_TEST_ARGS[STATE_DICT['heuristic_test_index']]
+            # C key cycles between heuristic modes manually
+            elif event.key == pg.K_c:
+                if STATE_DICT['test_heuristics']:
+                    log('MODE', 'Heuristic mode is automatic while testing')
+                else:
+                    STATE_DICT['heuristic_test_index'] = (STATE_DICT['heuristic_test_index'] + 1) % len(HEURISTIC_MODE_TEST_ARGS)
+                    sim.h_mode = HEURISTIC_MODE_TEST_ARGS[STATE_DICT['heuristic_test_index']]
+                    log('MODE', f'Heuristic mode: {sim.h_mode}')
+            
+            # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
+            # H key toggles the help window
+            elif event.key == pg.K_h:
+                STATE_DICT['show_help'] = not STATE_DICT['show_help']
+                log('UI', f'Help: {on_off(STATE_DICT["show_help"])}')
+            
+            # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
+            # L key toggles the on-screen log
+            elif event.key == pg.K_l:
+                STATE_DICT['show_log'] = not STATE_DICT['show_log']
+                log('UI', f'Log: {on_off(STATE_DICT["show_log"])}')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
             # D Key toggles text display
             elif event.key == pg.K_d:
                 STATE_DICT['show_text'] = not STATE_DICT['show_text']
-                print('Show text:', STATE_DICT['show_text'])
+                log('VIEW', f'Mouse text: {on_off(STATE_DICT["show_text"])}')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
             # Y Key toggles text content
             elif event.key == pg.K_y:
-                STATE_DICT['text_content'] = (STATE_DICT['text_content'] + 1) % 3
+                STATE_DICT['text_content'] = (STATE_DICT['text_content'] + 1) % len(TEXT_CONTENT_NAMES)
+                log('VIEW', f'Mouse text content: {TEXT_CONTENT_NAMES[STATE_DICT["text_content"]]}')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
             # G Key toggles path display
             elif event.key == pg.K_g:
                 STATE_DICT['show_path'] = not STATE_DICT['show_path']
-                print('Show path:', STATE_DICT['show_path'])
+                log('VIEW', f'Path: {on_off(STATE_DICT["show_path"])}')
                 
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
             # F Key toggles search display
             elif event.key == pg.K_f:
                 STATE_DICT['show_search'] = not STATE_DICT['show_search']
-                print('Show search:', STATE_DICT['show_search'])
+                log('VIEW', f'Search: {on_off(STATE_DICT["show_search"])}')
                 
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # 
             # 0-9 Keys set cell cost, 0 sets to -1 [walls]
             elif event.key in COST_DICT:
                 STATE_DICT['cell_cost'] = COST_DICT[event.key]
-                print('Cell cost:', STATE_DICT['cell_cost'])
+                log('SETUP', f'Cell cost: {"wall" if STATE_DICT["cell_cost"] < 0 else STATE_DICT["cell_cost"]}')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
             # SPACE Key begins the simulation (also steps if manual control is enabled)
             elif event.key == pg.K_SPACE:
                 if sim.start_pos is None or sim.end_pos is None:
-                    log('Please select a start and end position.')
+                    log('SEARCH', 'Set a start and end first')
                     continue
                 
                 if not STATE_DICT['searching']: # If start and end are set, begin searching
                     sim.search_cell(sim.start_pos) # Seed search with start_pos
                     STATE_DICT['searching'] = True
+                    STATE_DICT['reported'] = False
+                    log('SEARCH', f'Started: {fmt_pos(sim.start_pos)} to {fmt_pos(sim.end_pos)}')
                 
                 # If manual control is enabled, step the simulation
                 if STATE_DICT['manual_control'] and not sim.finished:
                     if not 0 < STEPS_PER_FRAME <= step_count:
                         _ = sim.step()
                         step_count += 1
-                    
-                    if sim.finished and not STATE_DICT['test_heuristics']:
-                        log(f'Finished in: {sim.step_count} steps. Path had length: {sim.path_length}.')
             
             # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
             # P Key places portal entrance and exits
-            elif event.key == pg.K_p and not STATE_DICT['searching'] and not sim.finished and sim.end_pos is not None:
+            elif event.key == pg.K_p:
+                
+                if STATE_DICT['searching'] or sim.finished:
+                    log('PORTAL', 'Locked during search, reset with R')
+                
+                elif sim.end_pos is None:
+                    log('PORTAL', 'Set a start and end first')
                 
                 # If no portal entrance is stored, set one
-                if STATE_DICT['temp_portal'] is None:
+                elif STATE_DICT['temp_portal'] is None:
                     portal_entrance = get_cell(pg.mouse.get_pos())
                     STATE_DICT['temp_portal'] = portal_entrance
+                    log('PORTAL', f'Entrance: {fmt_pos(portal_entrance)}')
                     
                     # Remove any existing portal at the new location (and its color)
                     if portal_entrance in sim.portals:
                         i = list(sim.portals.keys()).index(portal_entrance)
                         PORTAL_COLORS.pop(i)
                         sim.portals.pop(portal_entrance)
+                        log('PORTAL', f'Replaced portal at {fmt_pos(portal_entrance)}')
                     
                 # If a portal entrance is stored, add the portal to the sim
                 else:
@@ -319,18 +365,32 @@ def parse_events(sim: A_Star_Portals, steps_due=0):
                     # Abort if the portal entrance and exit are the same
                     if portal_exit != STATE_DICT['temp_portal']:
                         sim.portals[STATE_DICT['temp_portal']] = portal_exit
-                        print('Portal created from', STATE_DICT['temp_portal'], 'to', portal_exit)
+                        log('PORTAL', f'Created: {fmt_pos(STATE_DICT["temp_portal"])} to {fmt_pos(portal_exit)}')
+                    else:
+                        log('PORTAL', 'Cancelled, exit matches entrance')
                     
                     STATE_DICT['temp_portal'] = None # Reset the temp portal entrance
         
         
     # Auto-step the simulation if searching and manual control is disabled
     if STATE_DICT['searching'] and not STATE_DICT['manual_control']:
+        frame_start = perf_counter()
         for _ in range(steps_due):
-            if sim.finished or 0 < STEPS_PER_FRAME <= step_count:
+            if sim.finished or sim.aborted or 0 < STEPS_PER_FRAME <= step_count:
+                break
+            if (perf_counter() - frame_start) * 1000 > STEP_MS_PER_FRAME: # Remaining steps are dropped, not queued
                 break
             _ = sim.step()
             step_count += 1
+    
+    # Log once if the search has stopped without reaching the end
+    if STATE_DICT['searching'] and not STATE_DICT['reported']:
+        if sim.aborted:
+            STATE_DICT['reported'] = True
+            log('SEARCH', f'Aborted: {sim.h_mode} heuristic exceeded {sim.naive_timeout:g}s')
+        elif sim.blocked:
+            STATE_DICT['reported'] = True
+            log('SEARCH', 'No path: end is unreachable')
     
     # Adjust any moused-over cell costs if holding left or right click
     #   Only allow cost changes before searching begins
@@ -463,17 +523,17 @@ def draw_mouse_text(surf, font, sim):
     text_pos = np.add(mouse_pos, dv.TEXT_OFFSET)
 
     if STATE_DICT['text_content'] == 0: # Show cell coordinates
-        text = f'{clicked_cell}'
+        text = fmt_pos(clicked_cell)
         
     elif STATE_DICT['text_content'] == 1: # Show cell cost/portal
-        text = f'C({sim.cost_grid[clicked_cell]})  '
+        text = f'C({int(sim.cost_grid[clicked_cell])})  '
         if clicked_cell in sim.portals:
-            text += f'P{sim.portals[clicked_cell]}'
+            text += f'P{fmt_pos(sim.portals[clicked_cell])}'
         
     elif STATE_DICT['text_content'] == 2: # Show cell G/H/F if they are not max
         text = ''
-        g_val = sim.g_grid[clicked_cell]
-        h_val = sim.h_grid[clicked_cell]
+        g_val = int(sim.g_grid[clicked_cell])
+        h_val = int(sim.h_grid[clicked_cell])
         
         if g_val != np.iinfo(int).max:
             text += f'G({g_val})  '
@@ -527,14 +587,9 @@ def print_results(sim: A_Star_Portals):
     Args:
         sim (A_Star_Portals): Pathfinding simulation to summarize.
     """
-    log(f'\n\tHeuristic mode: {HEURISTIC_MODE_TEST_ARGS[STATE_DICT["heuristic_test_index"]]}\n'
-        f' > Step Count: {sim.step_count}\n'
-        f' > Path Length: {sim.path_length}\n'
-        f' > Heuristic count: {sim.heuristic_count}\n'
-        f' > Traversed cells: {np.count_nonzero(sim.state_grid == -1)}\n'
-        f' > Searched cells: {np.count_nonzero(sim.state_grid != 0)}\n'
-        f' > Step time: {sim.step_time:.4f}\n'
-        f' > Average time per step: {(sim.step_time) / sim.step_count:.4f}\n')
+    log('RESULT', f'{sim.h_mode}: {int(sim.step_count)} steps, length {float(sim.path_length):.1f}, {int(sim.heuristic_count)} heuristics')
+    log('RESULT', f'Traversed {int(np.count_nonzero(sim.state_grid == -1))}, searched {int(np.count_nonzero(sim.state_grid != 0))}, '
+                  f'{sim.step_time:.4f}s total, {sim.step_time / sim.step_count:.4f}s/step')
 
 
 def copy_sim(sim: A_Star_Portals, search=False):
@@ -571,12 +626,14 @@ def reset_sim(sim: A_Star_Portals, reset_type=2):
         A_Star_Portals: The new simulation.
     """
     if reset_type not in [1, 2]:
-        print(f'\nInvalid reset type: {reset_type}. Skipping reset.\n')
+        log('RESET', f'Invalid reset type {reset_type}, skipped')
         return sim
     
-    print('\nResetting...\n')
+    if sim is not None: # Nothing to report on the initial setup
+        log('RESET', 'Pathfinding' if reset_type == 1 else 'Everything')
     STATE_DICT['heuristic_test_index'] = 0
     STATE_DICT['searching'] = False
+    STATE_DICT['reported'] = False
     STATE_DICT['temp_portal'] = None
     
     if STATE_DICT['resetting'] == 1: # Retain start/end/cost_grid/portals from the previous sim

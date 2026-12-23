@@ -43,12 +43,18 @@ Left click sets the start, then the end, then paints cells. Right click resets c
 | `y` | Cycle mouse text content (coords, cost/portal, heuristics) |
 | `f` / `g` | Toggle search / path display |
 | `t` | Toggle heuristic testing (cycles every heuristic mode) |
-| `h` | Switch heuristic mode manually |
+| `c` | Switch heuristic mode manually (`naive` is O(n!) in the number of portals, so a single step that takes longer than 3 seconds aborts the search with a log message; reset with `r`) |
+| `l` | Toggle the on-screen log (off by default) |
+| `h` | Toggle the help window (a small `H: help` hint is shown while it is hidden) |
 | esc | Quit (desktop only, close the tab in a browser) |
+
+### Log
+
+Every action prints one line to the console as `[TAG] message` (tags: `SETUP`, `MODE`, `VIEW`, `UI`, `PORTAL`, `SEARCH`, `TEST`, `RESULT`, `RESET`). Press `l` to also show the most recent lines on screen for 10 seconds each, which is the only way to see them in a browser.
 
 ## Run in the browser (pygbag)
 
-The same code runs on desktop and in the browser. `main.py` is an `async` entry point that awaits `asyncio.sleep(0)` once per frame. Browser-only behavior lives in `platform_web.py` and is selected with `sys.platform == "emscripten"`.
+The same code runs on desktop and in the browser. `main.py` is an `async` entry point that awaits `asyncio.sleep(0)` once per frame. Browser detection lives in `platform_web.py` (`sys.platform == "emscripten"`), and the log and help overlays in `hud.py`.
 
 Build and test locally:
 
@@ -58,7 +64,7 @@ python -m pygbag .             # builds and serves http://localhost:8000
 ```
 
 Differences in the browser:
--- Messages that desktop prints to the terminal (results, hints) are also drawn at the top left for 10 seconds.
+-- The browser console is not visible to players, so use the on-screen log (`l`) to see messages and results.
 -- Esc does nothing (a page can not close its own tab).
 -- Auto-stepping is time-based (200 steps per second, as on desktop) and slows down only if the browser drops below about 10 fps.
 -- Stats are also shown in the browser tab title.

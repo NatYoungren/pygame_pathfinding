@@ -2,7 +2,7 @@
 # September 13, 2023
 
 import numpy as np
-from time import time
+from time import time, perf_counter
 
 # NOTE: INSTRUCTIONS
 #
@@ -21,6 +21,10 @@ from time import time
 
 # TODO: Consider a dict to store parents? (i.e. {pos: parent_pos})
 # TODO: Alternately, consider a grid to store portals? (i.e. portals[x, y] = (x, y))
+
+
+class HeuristicTimeout(Exception):
+    """ Raised when the naive portal heuristic exceeds its time limit. """
 
 
 class A_Star():
@@ -79,11 +83,9 @@ class A_Star():
         """
 
         if self.finished: # If we have reached the end, stop stepping.
-            print('End has been found, no more steps will be taken.')
             return self.end_pos
         
         if self.blocked: # No searched cells to traverse.
-            if self.last_path: print('No more positions to check.')
             self.last_path = []
             return None                                     # NOTE: Could also return start_pos
         
@@ -255,7 +257,8 @@ class A_Star_Portals(A_Star):
                  start_pos:(int, int)=None,
                  end_pos:(int, int)=None,
                  default_cost:int=1,
-                 h_mode='standard') -> None:
+                 h_mode='standard',
+                 naive_timeout:float=3.0) -> None:
         """ Initialize A* with portals.
 
         Args:
@@ -270,6 +273,8 @@ class A_Star_Portals(A_Star):
                                 O(n^2)  > 'store_all'  stores and reuses calculated portal heuristics for all queried target positions (most memory intensive)
                                 O(n^2)  > 'store_none' recalculates portal heuristics for each queried target position (least memory intensive)
                                 O(n!)   > 'naive' uses my initial costly recursive algorithm (highest)
+            naive_timeout (float, optional): Seconds a single step() or search_cell() call may spend in the 'naive' heuristic
+                        before the search is aborted (sets 'aborted'). Defaults to 3.0.
         """
         super().__init__(w, h, start_pos, end_pos, default_cost)
         
@@ -283,6 +288,48 @@ class A_Star_Portals(A_Star):
         # # # # # # # # # # # # #
         # Testing variables
         self.h_mode = h_mode
+        
+        # Naive heuristic time limit, an exceeded limit aborts the search (see _run_timed)
+        self.naive_timeout = naive_timeout
+        self.aborted = False        # True if the search was aborted by the naive heuristic time limit
+        self._deadline = None       # perf_counter() value after which the naive heuristic gives up
+        self._timed_depth = 0       # Nesting depth of _run_timed calls
+    
+    
+    def step(self):
+        """ Progress pathfinding by one step, or return None if the search was aborted. """
+        if self.aborted:
+            return None
+        return self._run_timed(super().step)
+    
+    
+    def search_cell(self, pos, prev_pos=None):
+        """ Search a cell, aborting the search if the naive heuristic exceeds its time limit. """
+        if self.aborted:
+            return
+        return self._run_timed(super().search_cell, pos, prev_pos)
+    
+    
+    def _run_timed(self, fn, *args):
+        """ Call fn, giving the whole outermost call (not each heuristic) a single naive heuristic time limit.
+                On timeout, the search is flagged as aborted and its state may be partially updated, so it should be reset.
+        """
+        outermost = self._timed_depth == 0
+        if outermost and self.h_mode == 'naive':
+            self._deadline = perf_counter() + self.naive_timeout
+        
+        self._timed_depth += 1
+        try:
+            return fn(*args)
+        except HeuristicTimeout:
+            if not outermost: # Let the outermost call handle it
+                raise
+            self.aborted = True
+            return None
+        finally:
+            self._timed_depth -= 1
+            if outermost:
+                self._deadline = None
     
 
     
@@ -436,7 +483,7 @@ class A_Star_Portals(A_Star):
         return portal_target_heuristics
 
 
-    # NOTE: No longer used, seemingly accurate but too resource intensive with 10+ portals
+    # NOTE: Only used by the 'naive' h_mode (time limited), seemingly accurate but too resource intensive with 10+ portals
     def naive_recursive_portal_heuristic(self, pos1, pos2, portals=None, **kwargs):
         """ Recursive function to calculate the heuristic distance between two cells, considering portal permutations.
                 Runtime is O(n!) where n is the number of portals, could potentially be improved.
@@ -453,6 +500,9 @@ class A_Star_Portals(A_Star):
         
         if portals is None:
             portals = self.portals
+        
+        if self._deadline is not None and perf_counter() > self._deadline:
+            raise HeuristicTimeout()
             
         # Begin with the heuristic distance between the two cells
         shortest_dist = super().distance_heuristic(pos1, pos2, **kwargs)

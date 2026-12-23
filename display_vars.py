@@ -34,3 +34,4 @@ TEXT_COLOR = (100, 100, 200) # Blue
 TEXT_ALPHA = 230
 TEXT_OFFSET = (40, -20)
 TEXT_SIZE = 24
+UI_TEXT_SIZE = 20 # Log and help overlay text
